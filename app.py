@@ -6,18 +6,20 @@ import seaborn as sns
 
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler, LabelEncoder
-from sklearn.metrics import (
-    accuracy_score, roc_auc_score, precision_score,
-    recall_score, f1_score, matthews_corrcoef,
-    confusion_matrix, classification_report
-)
+from sklearn.metrics import confusion_matrix, classification_report
 
-# Machine Learning Classifiers
-from sklearn.linear_model import LogisticRegression
-from sklearn.tree import DecisionTreeClassifier
-from sklearn.neighbors import KNeighborsClassifier
-from sklearn.naive_bayes import GaussianNB
-from sklearn.ensemble import RandomForestClassifier
+# Import evaluator from root directory
+from evaluator import evaluate_model, get_all_models_defaults
+
+# Import modularized controls from models folder
+from model import (
+    render_logistic_regression_controls,
+    render_decision_tree_controls,
+    render_knn_controls,
+    render_knn_elbow,
+    render_naive_bayes_controls,
+    render_random_forest_controls
+)
 
 # --- Page Config ---
 st.set_page_config(page_title="Accessible ML Evaluation & Tuning Dashboard", layout="wide", page_icon="⚡")
@@ -112,7 +114,7 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
-# Global Matplotlib styling for high contrast
+# Global Matplotlib styling
 plt.rcParams['figure.facecolor'] = '#FFFFFF'
 plt.rcParams['axes.facecolor'] = '#FFFFFF'
 plt.rcParams['text.color'] = '#0F172A'
@@ -123,7 +125,7 @@ plt.rcParams['axes.edgecolor'] = '#0F172A'
 plt.rcParams['font.weight'] = 'bold'
 
 st.markdown('<div class="main-header">⚡ Machine Learning Model Evaluation & Tuning Dashboard</div>', unsafe_allow_html=True)
-st.markdown('<div class="sub-header">Upload dataset, explore feature correlations, tune hyperparameters, and analyze model performance with clean contrast layout.</div>', unsafe_allow_html=True)
+st.markdown('<div class="sub-header">Upload dataset, explore feature correlations, select multiple models for comparison, or tune individual algorithms.</div>', unsafe_allow_html=True)
 
 # --- Sidebar: Data Loading ---
 st.sidebar.header("📁 1. Dataset Input")
@@ -159,9 +161,8 @@ if uploaded_file is not None:
     all_columns = df.columns.tolist()
     target_col = st.sidebar.selectbox("Select Target Column", all_columns, index=len(all_columns) - 1)
 
-    # --- Section: Comprehensive Dataset Preview & EDA ---
+    # --- Section: Dataset Preview & EDA ---
     st.subheader("📊 Dataset Preview & Exploratory Data Analysis")
-    
     preview_tab, class_tab, corr_tab = st.tabs(["👀 Data Preview", "🎯 Target Distribution", "🔥 Feature Correlation Matrix"])
 
     with preview_tab:
@@ -171,14 +172,12 @@ if uploaded_file is not None:
     with class_tab:
         st.markdown("#### Target Class Breakdown")
         col_c1, col_c2 = st.columns([1, 1])
-        
         class_counts = df[target_col].value_counts().reset_index()
         class_counts.columns = ["Class Label", "Instance Count"]
         class_counts["Percentage (%)"] = (class_counts["Instance Count"] / len(df) * 100).round(2)
         
         with col_c1:
             st.dataframe(class_counts, use_container_width=True)
-            
         with col_c2:
             fig_cls, ax_cls = plt.subplots(figsize=(5, 3))
             sns.barplot(data=class_counts, x="Class Label", y="Instance Count", palette="mako", ax=ax_cls, edgecolor="#0F172A", linewidth=1.5)
@@ -189,7 +188,6 @@ if uploaded_file is not None:
             plt.tight_layout()
             st.pyplot(fig_cls)
 
-    # --- Dynamically Sized Heatmap ---
     with corr_tab:
         st.markdown("#### Feature Set Correlation Matrix (Heatmap)")
         numeric_df = df.select_dtypes(include=[np.number])
@@ -199,21 +197,13 @@ if uploaded_file is not None:
             n_features = len(num_cols)
             fig_w = max(9.0, n_features * 0.75)
             fig_h = max(6.0, n_features * 0.55)
-            
             fig_corr, ax_corr = plt.subplots(figsize=(fig_w, fig_h))
             corr = numeric_df.corr()
             font_sz = 7 if n_features > 10 else 9
             
             sns.heatmap(
-                corr, 
-                annot=True, 
-                fmt=".2f", 
-                cmap="Blues", 
-                cbar=True, 
-                ax=ax_corr, 
-                linewidths=0.6, 
-                linecolor="#CBD5E1",
-                annot_kws={"size": font_sz, "weight": "bold"}
+                corr, annot=True, fmt=".2f", cmap="Blues", cbar=True, ax=ax_corr, 
+                linewidths=0.6, linecolor="#CBD5E1", annot_kws={"size": font_sz, "weight": "bold"}
             )
             ax_corr.set_title("Pairwise Feature Correlation Matrix", fontsize=12, fontweight='bold', color="#0F172A", pad=12)
             plt.xticks(rotation=45, ha='right', fontsize=9, fontweight='bold')
@@ -225,7 +215,7 @@ if uploaded_file is not None:
 
     st.write("---")
 
-    # Data Preprocessing & Split Setup
+    # Preprocessing
     X = df.drop(columns=[target_col])
     y = df[target_col]
 
@@ -234,14 +224,8 @@ if uploaded_file is not None:
         le = LabelEncoder()
         y = le.fit_transform(y)
 
-    # Sidebar Test Size Slider (Default 20%)
     test_size_percent = st.sidebar.slider(
-        label="Test Set Split Ratio (%)", 
-        min_value=10, 
-        max_value=50, 
-        value=20,
-        step=5,
-        key="test_split_ratio_v2"
+        label="Test Set Split Ratio (%)", min_value=10, max_value=50, value=20, step=5, key="test_split_ratio_v2"
     ) / 100.0
 
     train_size_percent = 1.0 - test_size_percent
@@ -256,111 +240,83 @@ if uploaded_file is not None:
         X, y, test_size=test_size_percent, random_state=42, stratify=y if len(np.unique(y)) > 1 else None
     )
 
-    n_train = len(X_train)
-    n_test = len(X_test)
     st.success(
         f"⚡ **Active Train-Test Split:** "
-        f"Training on **{n_train}** samples ({int(train_size_percent * 100)}%) | "
-        f"Testing on **{n_test}** samples ({int(test_size_percent * 100)}%)"
+        f"Training on **{len(X_train)}** samples ({int(train_size_percent * 100)}%) | "
+        f"Testing on **{len(X_test)}** samples ({int(test_size_percent * 100)}%)"
     )
 
     scaler = StandardScaler()
     X_train_scaled = scaler.fit_transform(X_train)
     X_test_scaled = scaler.transform(X_test)
 
-    # Metric Evaluation Helper Function
-    def evaluate_model(model, X_tr, X_te, y_tr, y_te):
-        model.fit(X_tr, y_tr)
-        
-        y_train_pred = model.predict(X_tr)
-        y_test_pred = model.predict(X_te)
-        
-        is_multiclass = len(np.unique(y_te)) > 2
-        avg = 'weighted' if is_multiclass else 'binary'
-        
-        def calc(y_true, y_pred, X_data):
-            acc = accuracy_score(y_true, y_pred)
-            prec = precision_score(y_true, y_pred, average=avg, zero_division=0)
-            rec = recall_score(y_true, y_pred, average=avg, zero_division=0)
-            f1 = f1_score(y_true, y_pred, average=avg, zero_division=0)
-            mcc = matthews_corrcoef(y_true, y_pred)
-            
-            try:
-                if hasattr(model, "predict_proba"):
-                    y_proba = model.predict_proba(X_data)
-                    if is_multiclass:
-                        auc = roc_auc_score(y_true, y_proba, multi_class='ovr', average='weighted')
-                    else:
-                        auc = roc_auc_score(y_true, y_proba[:, 1])
-                else:
-                    auc = np.nan
-            except Exception:
-                auc = np.nan
-            return {"Accuracy": acc, "AUC": auc, "Precision": prec, "Recall": rec, "F1": f1, "MCC": mcc}
-
-        train_metrics = calc(y_tr, y_train_pred, X_tr)
-        test_metrics = calc(y_te, y_test_pred, X_te)
-        
-        overall_metrics = {}
-        for k in test_metrics.keys():
-            if not np.isnan(test_metrics[k]):
-                overall_metrics[k] = (train_metrics[k] + test_metrics[k]) / 2.0
-            else:
-                overall_metrics[k] = np.nan
-        
-        return train_metrics, test_metrics, overall_metrics, y_test_pred
-
-    # Sidebar Model Selection
+    # --- Sidebar Multi-Select Model Options ---
     st.sidebar.header("⚙️ 3. Model Selection")
-    dropdown_options = [
-        "ALL Models (Comparison)", 
-        "Logistic Regression", 
-        "Decision Tree", 
-        "kNN (Nearest Neighbors)", 
-        "Naive Bayes", 
+    
+    available_individual_models = [
+        "Logistic Regression",
+        "Decision Tree",
+        "kNN (Nearest Neighbors)",
+        "Naive Bayes",
         "Random Forest (Ensemble)"
     ]
-    selected_option = st.sidebar.selectbox("Select Classification Model", dropdown_options, index=0)
+    
+    multiselect_options = ["All"] + available_individual_models
+
+    # Default to "All"
+    raw_selected = st.sidebar.multiselect(
+        "Select Model(s) to Evaluate / Compare",
+        options=multiselect_options,
+        default=["All"],
+        help="Select 'All' to compare all models, or choose specific individual models."
+    )
+
+    # Logic: If 'All' is selected, auto-select all 5 individual models
+    if "All" in raw_selected:
+        selected_models = available_individual_models
+        st.sidebar.caption("✅ **'All' is selected** (evaluating all 5 models below).")
+    else:
+        selected_models = raw_selected
+
+    if not selected_models:
+        st.warning("👈 Please select at least one classification model from the sidebar.")
+        st.stop()
 
     # -------------------------------------------------------------
-    # MODE A: ALL MODELS PERFORMANCE COMPARISON
+    # MULTI-MODEL COMPARISON VIEW (When 'All' or > 1 Model Selected)
     # -------------------------------------------------------------
-    if selected_option == "ALL Models (Comparison)":
-        st.subheader("📊 Performance Comparison Across ALL Models")
-        st.write("Evaluating all 5 algorithms on the evaluation **Test Set**:")
+    if len(selected_models) > 1:
+        st.subheader(f"📊 Performance Comparison ({len(selected_models)} Selected Models)")
+        st.write("Comparing evaluation metrics on the unseen **Test Set** across all selected algorithms:")
         
-        best_models = {
-            "Logistic Regression (Ridge L2)": (LogisticRegression(C=1.0, penalty='l2', solver='lbfgs', max_iter=2000), True),
-            "Decision Tree (Pruned)": (DecisionTreeClassifier(max_depth=5, min_samples_split=5, random_state=42), False),
-            "kNN Classifier (k=5)": (KNeighborsClassifier(n_neighbors=5, weights='distance'), True),
-            "Naive Bayes (Gaussian)": (GaussianNB(var_smoothing=1e-9), False),
-            "Random Forest (Ensemble)": (RandomForestClassifier(n_estimators=100, max_depth=10, random_state=42), False)
-        }
-        
-        all_summary = []
+        default_model_dict = get_all_models_defaults()
+        comparison_summary = []
         predictions_dict = {}
         
-        for name, (model_obj, use_scaling) in best_models.items():
-            X_tr = X_train_scaled if use_scaling else X_train
-            X_te = X_test_scaled if use_scaling else X_test
-            
-            _, te_m, _, y_pred = evaluate_model(model_obj, X_tr, X_te, y_train, y_test)
-            predictions_dict[name] = y_pred
-            
-            all_summary.append({
-                "ML Model Name": name,
-                "Accuracy": te_m["Accuracy"],
-                "AUC": te_m["AUC"],
-                "Precision": te_m["Precision"],
-                "Recall": te_m["Recall"],
-                "F1 Score": te_m["F1"],
-                "MCC Score": te_m["MCC"]
-            })
-            
-        summary_df = pd.DataFrame(all_summary)
+        for model_key in selected_models:
+            if model_key in default_model_dict:
+                model_obj, use_scaling = default_model_dict[model_key]
+                X_tr = X_train_scaled if use_scaling else X_train
+                X_te = X_test_scaled if use_scaling else X_test
+                
+                _, te_m, _, y_pred = evaluate_model(model_obj, X_tr, X_te, y_train, y_test)
+                predictions_dict[model_key] = y_pred
+                
+                comparison_summary.append({
+                    "ML Model Name": model_key,
+                    "Accuracy": te_m["Accuracy"],
+                    "AUC": te_m["AUC"],
+                    "Precision": te_m["Precision"],
+                    "Recall": te_m["Recall"],
+                    "F1 Score": te_m["F1"],
+                    "MCC Score": te_m["MCC"]
+                })
+                
+        summary_df = pd.DataFrame(comparison_summary)
         cols_order = ["ML Model Name", "Accuracy", "AUC", "Precision", "Recall", "F1 Score", "MCC Score"]
         summary_df = summary_df[cols_order]
         
+        # Highlight best scores per metric column
         st.dataframe(
             summary_df.style.highlight_max(
                 axis=0, 
@@ -371,11 +327,12 @@ if uploaded_file is not None:
         )
         
         st.write("---")
-        st.subheader("🧩 Test Set Confusion Matrices Side-by-Side")
-        cm_cols = st.columns(len(best_models))
+        st.subheader("🧩 Side-by-Side Confusion Matrices")
+        cm_cols = st.columns(min(len(selected_models), 5))
         for idx, (name, y_pred) in enumerate(predictions_dict.items()):
-            with cm_cols[idx]:
-                st.markdown(f"**{name.split(' ')[0]}**")
+            col_target = cm_cols[idx % len(cm_cols)]
+            with col_target:
+                st.markdown(f"**{name}**")
                 fig, ax = plt.subplots(figsize=(3, 2.5))
                 cm = confusion_matrix(y_test, y_pred)
                 sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', cbar=False, ax=ax, linewidths=1, linecolor='#0F172A')
@@ -385,147 +342,53 @@ if uploaded_file is not None:
                 st.pyplot(fig)
 
     # -------------------------------------------------------------
-    # MODE B: INDIVIDUAL MODEL VIEW WITH TUNING CONTROLS
+    # SINGLE MODEL VIEW (With Interactive Tuning Controls)
     # -------------------------------------------------------------
     else:
-        st.subheader(f"📌 Model Analysis & Interactive Tuning: {selected_option}")
+        single_model_name = selected_models[0]
+        st.subheader(f"📌 Single Model Analysis & Tuning: {single_model_name}")
         
-        # --- TOP CONTROL BLOCK: HYPERPARAMETER SETUP ---
-        with st.expander("🛠️ Interactive Hyperparameter Controls (Adjust parameters to update all tabs)", expanded=True):
+        with st.expander("🛠️ Interactive Hyperparameter Controls", expanded=True):
             col_t1, col_t2 = st.columns([1, 1])
+            reg_type = None
             
             with col_t1:
-                if "Logistic Regression" in selected_option:
-                    reg_type = st.selectbox(
-                        "Regularization Penalty Type", 
-                        ["Ridge (L2 Penalty)", "Lasso (L1 Penalty)", "ElasticNet (L1 + L2)", "None"],
-                        key="reg_type_select"
-                    )
-                    use_scaled = True
-                    
-                    if reg_type == "None":
-                        st.info("ℹ️ Regularization is disabled (`penalty=None`). Model uses unpenalized MLE. Metrics remain constant across all strength levels.")
-                        model = LogisticRegression(penalty=None, solver='lbfgs', max_iter=2000)
-                        param_name = "Regularization Disabled (Unpenalized)"
-                        param_range = np.logspace(-5, 2, 25)
-                        def get_model(p): return LogisticRegression(penalty=None, solver='lbfgs', max_iter=2000)
-                        
-                    else:
-                        c_val = st.slider(
-                            "Model Regularization Strength (C) — [Inverse of Penalty]", 
-                            min_value=0.0001, max_value=10.0, value=1.0, step=0.01,
-                            help="Smaller C = Stronger Regularization | Larger C = Weaker Regularization",
-                            key="c_val_slider"
-                        )
-                        
-                        param_range = np.logspace(-5, 2, 25) # Log scale from 0.00001 to 100
-                        
-                        if "Ridge" in reg_type:
-                            param_name = "C Strength (Ridge L2)"
-                            model = LogisticRegression(C=c_val, penalty='l2', solver='lbfgs', max_iter=2000)
-                            def get_model(p): return LogisticRegression(C=p, penalty='l2', solver='lbfgs', max_iter=2000)
-                            
-                        elif "Lasso" in reg_type:
-                            param_name = "C Strength (Lasso L1)"
-                            model = LogisticRegression(C=c_val, penalty='l1', solver='saga', max_iter=2000)
-                            def get_model(p): return LogisticRegression(C=p, penalty='l1', solver='saga', max_iter=2000)
-                            
-                        elif "ElasticNet" in reg_type:
-                            l1_ratio = st.slider("L1 Ratio (Lasso vs Ridge Balance)", 0.0, 1.0, 0.5, key="l1_ratio_slider")
-                            param_name = f"C Strength (ElasticNet L1-Ratio={l1_ratio})"
-                            model = LogisticRegression(C=c_val, penalty='elasticnet', l1_ratio=l1_ratio, solver='saga', max_iter=2000)
-                            def get_model(p): return LogisticRegression(C=p, penalty='elasticnet', l1_ratio=l1_ratio, solver='saga', max_iter=2000)
-
-                elif "Decision Tree" in selected_option:
-                    max_depth_val = st.slider("Maximum Tree Depth", 1, 25, 5, key="dt_depth")
-                    min_samples_split_val = st.slider("Minimum Samples to Split Node", 2, 20, 2, key="dt_split")
-                    criterion_val = st.selectbox("Splitting Criterion", ["gini", "entropy"], key="dt_crit")
-                    
-                    model = DecisionTreeClassifier(max_depth=max_depth_val, min_samples_split=min_samples_split_val, criterion=criterion_val, random_state=42)
-                    use_scaled = False
-                    param_name = "Maximum Tree Depth"
-                    param_range = list(range(1, 21))
-                    def get_model(p): return DecisionTreeClassifier(max_depth=p, min_samples_split=min_samples_split_val, criterion=criterion_val, random_state=42)
-
-                elif "kNN" in selected_option:
-                    k_val = st.slider("Number of Neighbors (k)", 1, 30, 5, key="knn_k")
-                    weights_val = st.selectbox("Neighbor Weighting Scheme", ["uniform", "distance"], key="knn_w")
-                    metric_val = st.selectbox("Distance Metric", ["minkowski", "euclidean", "manhattan"], key="knn_m")
-                    
-                    model = KNeighborsClassifier(n_neighbors=k_val, weights=weights_val, metric=metric_val)
-                    use_scaled = True
-                    param_name = "Number of Neighbors (k)"
-                    param_range = list(range(1, 31))
-                    def get_model(p): return KNeighborsClassifier(n_neighbors=p, weights=weights_val, metric=metric_val)
-
-                elif "Naive Bayes" in selected_option:
-                    var_smoothing_val = st.select_slider(
-                        "Smoothing Factor (Variance Smoothing)", 
-                        options=[1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 1e-1],
-                        value=1e-9,
-                        key="nb_smooth"
-                    )
-                    model = GaussianNB(var_smoothing=var_smoothing_val)
-                    use_scaled = False
-                    param_name = "Smoothing Factor"
-                    param_range = [1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 1e-1]
-                    def get_model(p): return GaussianNB(var_smoothing=p)
-
-                elif "Random Forest" in selected_option:
-                    n_est_val = st.slider("Number of Trees in Forest", 10, 200, 100, step=10, key="rf_nest")
-                    max_depth_rf = st.slider("Maximum Tree Depth", 1, 25, 8, key="rf_depth")
-                    min_samples_rf = st.slider("Minimum Samples to Split", 2, 20, 2, key="rf_split")
-                    
-                    model = RandomForestClassifier(n_estimators=n_est_val, max_depth=max_depth_rf, min_samples_split=min_samples_rf, random_state=42)
-                    use_scaled = False
-                    param_name = "Number of Trees in Forest"
-                    param_range = list(range(10, 201, 10))
-                    def get_model(p): return RandomForestClassifier(n_estimators=p, max_depth=max_depth_rf, min_samples_split=min_samples_rf, random_state=42)
+                if single_model_name == "Logistic Regression":
+                    model, use_scaled, param_name, param_range, get_model, reg_type = render_logistic_regression_controls()
+                elif single_model_name == "Decision Tree":
+                    model, use_scaled, param_name, param_range, get_model = render_decision_tree_controls()
+                elif single_model_name == "kNN (Nearest Neighbors)":
+                    model, use_scaled, param_name, param_range, get_model, weights_val, metric_val = render_knn_controls()
+                elif single_model_name == "Naive Bayes":
+                    model, use_scaled, param_name, param_range, get_model = render_naive_bayes_controls()
+                elif single_model_name == "Random Forest (Ensemble)":
+                    model, use_scaled, param_name, param_range, get_model = render_random_forest_controls()
 
             with col_t2:
-                if "kNN" in selected_option:
-                    st.markdown("#### 📉 kNN Elbow Curve (Optimal K Finder)")
-                    error_rates = []
-                    k_list = list(range(1, 31))
-                    for k in k_list:
-                        knn_test = KNeighborsClassifier(n_neighbors=k, weights=weights_val, metric=metric_val)
-                        knn_test.fit(X_train_scaled, y_train)
-                        pred_k = knn_test.predict(X_test_scaled)
-                        error_rates.append(np.mean(pred_k != y_test))
-                    
-                    fig_elbow, ax_el = plt.subplots(figsize=(5, 2.5))
-                    ax_el.plot(k_list, error_rates, color='#DC2626', linestyle='--', marker='o', markerfacecolor='#2563EB', markersize=4)
-                    ax_el.set_title("kNN Test Error Rate vs. K Value", fontsize=10, fontweight='bold', color='#0F172A')
-                    ax_el.set_xlabel("Number of Neighbors (k)", fontweight='bold', color='#0F172A', fontsize=8)
-                    ax_el.set_ylabel("Error Rate", fontweight='bold', color='#0F172A', fontsize=8)
-                    ax_el.grid(True, linestyle="--", alpha=0.5)
-                    plt.tight_layout()
-                    st.pyplot(fig_elbow)
+                if single_model_name == "kNN (Nearest Neighbors)":
+                    render_knn_elbow(X_train_scaled, y_train, X_test_scaled, y_test, weights_val, metric_val)
                 else:
-                    st.info("⚙️ Hyperparameters selected above are immediately active in the metric tables, diagnostic charts, and sensitivity curves below.")
+                    st.info("⚙️ Hyperparameters selected above update all evaluation breakdown tabs and sensitivity curves in real-time.")
 
         # Train and evaluate active tuned model
         X_tr = X_train_scaled if use_scaled else X_train
         X_te = X_test_scaled if use_scaled else X_test
         train_m, test_m, overall_m, y_pred = evaluate_model(model, X_tr, X_te, y_train, y_test)
 
-        # --- THREE DASHBOARD TABS ---
+        # Three detailed tabs
         tab1, tab2, tab3 = st.tabs([
             "📊 Performance Breakdown (Train vs Test vs Overall)",
             "🧩 Diagnostic Charts",
             "🛠️ Hyperparameter Sensitivity Curve"
         ])
 
-        # TAB 1: PERFORMANCE BREAKDOWN
         with tab1:
             st.markdown("### 🎯 Detailed Split Performance Evaluation")
-            
             perf_df = pd.DataFrame([
                 {"Dataset Split": "Train Performance", **train_m},
                 {"Dataset Split": "Test Performance", **test_m},
                 {"Dataset Split": "Overall Performance (Combined)", **overall_m}
             ])
-            
             cols = ["Dataset Split", "Accuracy", "AUC", "Precision", "Recall", "F1", "MCC"]
             st.dataframe(perf_df[cols].style.format({c: "{:.4f}" for c in cols if c != "Dataset Split"}), use_container_width=True)
 
@@ -535,10 +398,8 @@ if uploaded_file is not None:
             c2.metric("Test Accuracy", f"{test_m['Accuracy']:.4f}")
             c3.metric("Overall Accuracy", f"{overall_m['Accuracy']:.4f}")
 
-        # TAB 2: DIAGNOSTICS
         with tab2:
             col_left, col_right = st.columns(2)
-            
             with col_left:
                 st.markdown("#### Test Set Confusion Matrix")
                 fig_cm, ax_cm = plt.subplots(figsize=(4, 3))
@@ -555,10 +416,8 @@ if uploaded_file is not None:
                 report_df = pd.DataFrame(report_dict).transpose()
                 st.dataframe(report_df.style.highlight_max(axis=0), use_container_width=True)
 
-        # TAB 3: SENSITIVITY ANALYSIS
         with tab3:
             st.markdown(f"#### 📈 Hyperparameter Sensitivity Curve ({param_name})")
-            
             tuning_data = []
             for p in param_range:
                 m_test = get_model(p)
@@ -575,13 +434,13 @@ if uploaded_file is not None:
             for metric, color in zip(metric_cols, colors):
                 ax_sens.plot(tuning_df["param_val"], tuning_df[metric], marker='o', label=metric, color=color, linewidth=2, markersize=4)
                 
-            if "Logistic Regression" in selected_option and reg_type != "None":
+            if single_model_name == "Logistic Regression" and reg_type != "None":
                 ax_sens.set_xscale('log')
                 ax_sens.set_xlabel("Inverse Regularization Strength C (Log Scale: $10^{-5}$ to $10^{2}$)", fontweight='bold', color='#0F172A')
-            elif "Naive Bayes" in selected_option:
+            elif single_model_name == "Naive Bayes":
                 ax_sens.set_xscale('log')
                 ax_sens.set_xlabel("Variance Smoothing (Log Scale)", fontweight='bold', color='#0F172A')
-            elif "Logistic Regression" in selected_option and reg_type == "None":
+            elif single_model_name == "Logistic Regression" and reg_type == "None":
                 ax_sens.set_xlabel("C Parameter (Ignored - Regularization Disabled)", fontweight='bold', color='#0F172A')
             else:
                 ax_sens.set_xlabel(param_name, fontweight='bold', color='#0F172A')
