@@ -38,3 +38,5 @@ This application allows users to upload custom tabular datasets (CSV/Excel), per
 ```bash
 git clone [https://github.com/srinivasNithin/machinelearningAssigment.git](https://github.com/srinivasNithin/machinelearningAssigment.git)
 cd /machinelearningAssigment
+
+### Note: Dataset are taken from opensources only for education purpose and no commerical usage.
